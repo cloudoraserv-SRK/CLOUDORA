@@ -114,12 +114,14 @@ function startListening(onResult) {
 // -----------------------------------------
 function applyTranslations() {
   const lang = CONFIG.LANG;
+  const dictionary = I18N[lang] || I18N.en;
+
   document.querySelectorAll("[data-translate]").forEach((el) => {
     const key = el.getAttribute("data-translate");
-    el.innerText = I18N[lang][key] || I18N["en"][key] || key;
+
+    el.innerText = dictionary[key] || I18N.en[key] || key;
   });
 }
-
 function initializeLanguageSelector() {
   const sel = document.getElementById("langSelect");
   if (!sel) return;
