@@ -1,117 +1,79 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Lead Extractor</title>
-
-<link rel="stylesheet" href="./extractor.css">
-<link rel="stylesheet" href="../../style.css">
-
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cloudora | Lead Extractor</title>
+  <link rel="stylesheet" href="../../style.css">
+  <link rel="stylesheet" href="./extractor.css">
 </head>
 <body>
+  <header class="ext-header">
+    <button class="back-btn" type="button" onclick="goBack()">← Back to Dashboard</button>
+    <div class="ext-title">Cloudora · Lead Extractor</div>
+  </header>
 
-<header class="ext-header">
-    <button class="back-btn" onclick="goBack()">⬅ Back</button>
-    <div class="ext-title">🧲 Lead Extractor</div>
-</header>
-
-<main class="ext-container">
-
-    <!-- CATEGORY SELECTION -->
-    <section class="box">
-        <h3>📌 Choose Category</h3>
-
-        <label>Popular Categories</label>
-        <select id="popularCategory">
-            <option value="">-- Select --</option>
-            <option>Digital Marketing</option>
-            <option>App Development</option>
-            <option>Software Company</option>
-            <option>Healthcare</option>
-            <option>Real Estate</option>
-            <option>Manufacturing</option>
-            <option>Finance</option>
-            <option>Ecommerce</option>
-            <option>Education</option>
-            <option>BPO / Call Center</option>
-        </select>
-
-        <label>Search Any Category (Global)</label>
-        <input id="customCategory" placeholder="e.g. dentist, logistic, hotels, lawyers">
-    </section>
-
-
-    <!-- CITY SELECTION -->
-    <section class="box">
-        <h3>🌍 Choose City</h3>
-
-        <label>Suggested Cities</label>
-        <select id="popularCity">
-            <option value="">-- Select --</option>
-
-            <optgroup label="India">
-                <option>Mumbai</option>
-                <option>Delhi</option>
-                <option>Bengaluru</option>
-                <option>Hyderabad</option>
-                <option>Pune</option>
-                <option>Chennai</option>
-                <option>Kolkata</option>
-            </optgroup>
-
-            <optgroup label="Global">
-                <option>Dubai</option>
-                <option>Abu Dhabi</option>
-                <option>London</option>
-                <option>New York</option>
-                <option>Singapore</option>
-                <option>Toronto</option>
-                <option>Sydney</option>
-            </optgroup>
-        </select>
-
-        <label>Enter Custom City</label>
-        <input id="customCity" placeholder="e.g. Surat, Noida, Pretoria, Berlin">
-    </section>
-
-
-    <!-- EXTRACTION MODE -->
-    <section class="box">
-        <h3>⚙️ Extraction Mode</h3>
-
-        <label class="radio-row">
-            <input type="radio" name="mode" value="live" checked>
-            Live SERP API Extraction
-        </label>
-
-        <label class="radio-row">
-            <input type="radio" name="mode" value="database">
-            Use Existing Database
-        </label>
-    </section>
-
-
-    <!-- EXTRACT BUTTON -->
-    <button class="extract-btn" onclick="startExtraction()">🚀 Extract 50 Leads</button>
-
-
-    <!-- PROGRESS -->
-    <div id="progressBox" class="progress-box hidden">
-        <div id="progressText">Starting...</div>
-        <div class="progress-bar">
-            <div id="progressFill"></div>
-        </div>
+  <main class="ext-container">
+    <div class="ext-intro">
+      <h1>Find new business leads</h1>
+      <p>Choose a business category and location, then extract listings into the Cloudora CRM for review and assignment.</p>
     </div>
 
-    <!-- RESULT -->
-    <div id="resultBox" class="result-box hidden"></div>
+    <section class="box" aria-labelledby="categoryTitle">
+      <h3 id="categoryTitle">01 · Business category</h3>
+      <label for="popularCategory">Popular categories</label>
+      <select id="popularCategory">
+        <option value="">Choose a category</option>
+        <option>Digital Marketing</option><option>App Development</option>
+        <option>Software Company</option><option>Healthcare</option>
+        <option>Real Estate</option><option>Manufacturing</option>
+        <option>Finance</option><option>Ecommerce</option>
+        <option>Education</option><option>BPO / Call Center</option>
+      </select>
+      <label for="customCategory">Or enter a custom business category</label>
+      <input id="customCategory" type="text" placeholder="e.g. dentists, logistics companies, hotels, lawyers">
+      <p class="field-hint">If both are filled, the custom category takes priority.</p>
+    </section>
 
-</main>
-<script src="../../api/supabase.min.js"></script>
+    <section class="box" aria-labelledby="cityTitle">
+      <h3 id="cityTitle">02 · Target location</h3>
+      <label for="popularCity">Suggested cities</label>
+      <select id="popularCity">
+        <option value="">Choose a city</option>
+        <optgroup label="India">
+          <option>Mumbai</option><option>Delhi</option><option>Bengaluru</option>
+          <option>Hyderabad</option><option>Pune</option><option>Chennai</option>
+          <option>Kolkata</option><option>Ahmedabad</option><option>Jaipur</option>
+          <option>Lucknow</option><option>Kanpur</option><option>Indore</option>
+        </optgroup>
+        <optgroup label="International">
+          <option>Dubai</option><option>Abu Dhabi</option><option>London</option>
+          <option>New York</option><option>Singapore</option><option>Toronto</option><option>Sydney</option>
+        </optgroup>
+      </select>
+      <label for="customCity">Or enter another city</label>
+      <input id="customCity" type="text" placeholder="e.g. Surat, Noida, Orai, Berlin">
+      <p class="field-hint">If both are filled, the custom city takes priority.</p>
+    </section>
 
-<script src="./extractor.js"></script>
-<script src="../../global.js"></script>
+    <section class="box" aria-labelledby="modeTitle">
+      <h3 id="modeTitle">03 · Extraction source</h3>
+      <div class="mode-grid">
+        <label class="radio-row"><input type="radio" name="mode" value="live" checked> Live search extraction</label>
+        <label class="radio-row"><input type="radio" name="mode" value="database"> Search existing CRM database</label>
+      </div>
+    </section>
 
+    <button id="extractBtn" class="extract-btn" type="button" onclick="startExtraction()">Start extracting leads</button>
+    <section id="progressBox" class="progress-box hidden" aria-live="polite">
+      <div id="progressText">Preparing request...</div>
+      <div class="progress-bar"><div id="progressFill"></div></div>
+    </section>
+    <section id="resultBox" class="result-box hidden" aria-live="polite"></section>
+  </main>
+
+  <script src="../../api/supabase.min.js"></script>
+  <script src="../../global.js"></script>
+  <script src="./extractor.js"></script>
 </body>
 </html>

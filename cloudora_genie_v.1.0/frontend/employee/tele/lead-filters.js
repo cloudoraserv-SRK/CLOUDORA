@@ -12,7 +12,8 @@ let selectedLeadIds = [];
 let categoryFilters = [];
 let cityFilters = [];
 
-const EMPLOYEE_ID = localStorage.getItem("employee_id");
+const EMPLOYEE_UUID = localStorage.getItem("employee_uuid");
+const EMPLOYEE_CODE = localStorage.getItem("employee_id");
 
 const qs = (id) => document.getElementById(id);
 
@@ -29,15 +30,16 @@ function goBack() {
 async function searchLeads() {
 
     const params = new URLSearchParams({
-        search: qs("fCategory").value.trim(), 
         category: qs("fCategory").value.trim(),
         city: qs("fCity").value.trim(),
         country: qs("fCountry").value.trim(),
         freshness: qs("fFreshness").value,
+        assigned: qs("fAssigned").value,
+        employee_id: EMPLOYEE_UUID || "",
     });
 
     try {
-        const res = await fetch(`${API_BASE}/api/extract/raw?${params}`);
+        const res = await fetch(`${API_BASE}/api/extract/raw?${params.toString()}`);
 
         if (!res.ok) {
             alert("Backend not reachable");
@@ -52,10 +54,10 @@ async function searchLeads() {
             return;
         }
 
-        allLeads = json.leads;
+        allLeads = Array.isArray(json.leads) ? json.leads : [];
         filteredLeads = [...allLeads];
 
-        qs("leadTable").style.display = "table";
+        qs("tableWrap").style.display = "block";
 
         buildFilterMenus();
         applyFilters();
@@ -149,26 +151,28 @@ function sortBy(key) {
 // ----------------------------------------------
 // RENDER TABLE ROWS
 // ----------------------------------------------
+function escapeHtml(value) {
+    return String(value ?? "-").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+}
+
 function renderTable() {
     const tbody = qs("leadList");
     tbody.innerHTML = "";
-
     filteredLeads.forEach(l => {
-        tbody.innerHTML += `
-            <tr>
-                <td>
-                    <input type="checkbox" class="rowCheck" value="${l.id}"
-                        onclick="toggleSelect('${l.id}'); event.stopPropagation();">
-                </td>
-
-                <td onclick="openPopup('${l.id}')">${l.name || '-'}</td>
-                <td onclick="openPopup('${l.id}')">${l.phone || '-'}</td>
-                <td onclick="openPopup('${l.id}')">${l.website || '-'}</td>
-
-                <td>${l.category || '-'}</td>
-                <td>${l.city || '-'}</td>
-            </tr>
-        `;
+        const id = String(l.id || "");
+        const row = document.createElement("tr");
+        row.innerHTML = `
+            <td><input type="checkbox" class="rowCheck" value="${escapeHtml(id)}" aria-label="Select lead"></td>
+            <td>${escapeHtml(l.name)}</td>
+            <td>${escapeHtml(l.phone)}</td>
+            <td>${escapeHtml(l.website)}</td>
+            <td>${escapeHtml(l.category)}</td>
+            <td>${escapeHtml(l.city)}</td>`;
+        row.querySelector(".rowCheck").addEventListener("change", () => toggleSelect(id));
+        row.querySelectorAll("td:not(:first-child)").forEach(cell => cell.addEventListener("click", () => openPopup(id)));
+        tbody.appendChild(row);
     });
 }
 
@@ -217,6 +221,7 @@ function openPopup(id) {
     qs("pCountry").innerText = L.country || "-";
     qs("pCategory").innerText = L.category || "-";
     qs("pWebsite").href = L.website || "#";
+    qs("pWebsite").rel = "noopener noreferrer";
 
     qs("leadPopup").style.display = "flex";
 }
@@ -229,31 +234,37 @@ function closePopup() {
 // ASSIGN SELECTED LEADS
 // ----------------------------------------------
 async function assignSelected() {
-
-    if (selectedLeadIds.length === 0)
-        return alert("Please select leads first.");
-
-    const res = await fetch(`${API_BASE}/api/extract/assign-selected`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            lead_ids: selectedLeadIds,
-            employee_id: EMPLOYEE_ID
-        })
-    });
-
-    const json = await res.json();
-
-    if (!json.ok) {
-        alert("Assignment failed.");
+    if (!EMPLOYEE_UUID) {
+        alert("Employee session ID is missing. Please log out and log in again.");
         return;
     }
+    if (selectedLeadIds.length === 0) return alert("Please select leads first.");
 
-    alert(`${json.assigned} leads assigned successfully.`);
-
-    selectedLeadIds = [];
-    qs("assignBtn").style.display = "none";
-
-    searchLeads(); // Refresh results
+    const button = qs("assignBtn");
+    button.disabled = true;
+    button.textContent = "Assigning...";
+    try {
+        const res = await fetch(`${API_BASE}/api/extract/assign-selected`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ lead_ids: selectedLeadIds, employee_id: EMPLOYEE_UUID })
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+            alert(`Assignment failed: ${json.message || json.error || `HTTP ${res.status}`}`);
+            return;
+        }
+        const failedCount = Array.isArray(json.failed) ? json.failed.length : 0;
+        alert(`${json.assigned || 0} leads assigned to ${EMPLOYEE_CODE || "your account"}.${failedCount ? ` ${failedCount} could not be assigned; see console for details.` : ""}`);
+        if (failedCount) console.warn("Lead assignment failures:", json.failed);
+        selectedLeadIds = [];
+        button.style.display = "none";
+        await searchLeads();
+    } catch (err) {
+        console.error("ASSIGN ERROR:", err);
+        alert(`Assignment request failed: ${err.message}`);
+    } finally {
+        button.disabled = false;
+        button.textContent = "Assign Selected";
+    }
 }
-
