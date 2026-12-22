@@ -90,98 +90,155 @@ router.post("/live", async (req, res) => {
 });
 
 /* -------------------------------------------------------
-   2) RAW FILTER ENGINE
+   1B) SEARCH EXISTING CRM LEADS
 -------------------------------------------------------- */
-router.get("/raw", async (req, res) => {
-    const { search, category, city, country, freshness, assigned, employee_id } = req.query;
+router.post("/from-db", async (req, res) => {
+  const category = String(req.body?.category || "").trim();
+  const city = String(req.body?.city || "").trim();
+  if (!category || !city) {
+    return res.status(400).json({ ok: false, error: "category and city are required" });
+  }
+  try {
+    const { data, error } = await supabase
+      .from("scraped_leads")
+      .select("id, name, phone, email, website, category, city, country, status, assigned_to")
+      .ilike("category", `%${category}%`)
+      .ilike("city", `%${city}%`)
+      .is("assigned_to", null)
+      .eq("status", "raw")
+      .order("created_at", { ascending: false })
+      .limit(50);
 
-    try {
-        let query = supabase
-  .from("scraped_leads")
-  .select("*")
-  .is("assigned_to", null)        // ✅ HARD RULE
-  .eq("status", "raw");           // ✅ ONLY RAW
-
-        if (assigned === "unassigned") query = query.is("assigned_to", null);
-        if (assigned === "me") query = query.eq("assigned_to", employee_id);
-        if (category) query = query.ilike("category", `%${category}%`);
-        if (city) query = query.ilike("city", `%${city}%`);
-        if (country) query = query.ilike("country", `%${country}%`);
-
-        if (freshness && freshness !== "all") {
-            const t = new Date(Date.now() - Number(freshness) * 86400000).toISOString();
-            query = query.gte("created_at", t);
-        }
-
-        if (search)
-            query = query.or(
-                `name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%,address.ilike.%${search}%,website.ilike.%${search}%`
-            );
-
-        const { data, error } = await query.order("created_at", { ascending: false });
-
-        return error ? res.json({ ok: false, error }) : res.json({ ok: true, leads: data });
-    } catch (err) {
-        return res.json({ ok: false, error: err.message });
-    }
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    return res.json({ ok: true, saved: 0, assigned: 0, matched: data?.length || 0 });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 /* -------------------------------------------------------
-   3) ASSIGN SELECTED LEADS → status = pending
+   2) RAW FILTER ENGINE
 -------------------------------------------------------- */
-router.post("/assign-selected", async (req, res) => {
-  const { lead_ids, employee_id } = req.body;
+router.get("/raw", async (req, res) => {
+  const { search, category, city, country, freshness = "all", assigned = "unassigned", employee_id } = req.query;
 
   try {
-    // ✅ CHECK CURRENT ACTIVE LEADS
-    const { count } = await supabase
+    let query = supabase.from("scraped_leads").select("*");
+
+    // Do not force unassigned here: that made the "Assigned to Me" filter impossible.
+    if (assigned === "unassigned") {
+      query = query.is("assigned_to", null).eq("status", "raw");
+    } else if (assigned === "me") {
+      if (!employee_id) {
+        return res.status(400).json({ ok: false, error: "employee_id (employee UUID) is required for assigned=me" });
+      }
+      query = query.eq("assigned_to", employee_id);
+    } else if (assigned === "any") {
+      // Intentionally include both assigned and unassigned records.
+    }
+
+    if (category) query = query.ilike("category", `%${category}%`);
+    if (city) query = query.ilike("city", `%${city}%`);
+    if (country) query = query.ilike("country", `%${country}%`);
+
+    if (freshness !== "all") {
+      const days = Number(freshness);
+      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+        return res.status(400).json({ ok: false, error: "Invalid freshness value" });
+      }
+      query = query.gte("created_at", new Date(Date.now() - days * 86400000).toISOString());
+    }
+
+    if (search) {
+      const safeSearch = String(search).replace(/[,%()]/g, " ").trim();
+      if (safeSearch) {
+        query = query.or(`name.ilike.%${safeSearch}%,phone.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,address.ilike.%${safeSearch}%,website.ilike.%${safeSearch}%`);
+      }
+    }
+
+    const { data, error } = await query.order("created_at", { ascending: false }).limit(500);
+    if (error) return res.status(500).json({ ok: false, error: error.message });
+    return res.json({ ok: true, leads: data || [] });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+/* -------------------------------------------------------
+   3) ASSIGN SELECTED LEADS
+   employee_id must be the employees.id UUID, not employees.employee_id.
+-------------------------------------------------------- */
+router.post("/assign-selected", async (req, res) => {
+  const leadIds = Array.isArray(req.body?.lead_ids) ? [...new Set(req.body.lead_ids)] : [];
+  const employeeId = String(req.body?.employee_id || "").trim();
+
+  if (!employeeId || leadIds.length === 0) {
+    return res.status(400).json({ ok: false, error: "lead_ids and employee UUID are required" });
+  }
+  if (leadIds.length > 300) {
+    return res.status(400).json({ ok: false, error: "Maximum 300 leads can be assigned per request" });
+  }
+
+  try {
+    const { data: employee, error: employeeError } = await supabase
+      .from("employees")
+      .select("id, employee_id, name, full_name, department, status")
+      .eq("id", employeeId)
+      .maybeSingle();
+
+    if (employeeError) return res.status(500).json({ ok: false, error: employeeError.message });
+    if (!employee || employee.status !== "active") {
+      return res.status(404).json({ ok: false, error: "Active employee not found. Login again and retry." });
+    }
+
+    const { count, error: countError } = await supabase
       .from("scraped_leads_assignments")
-      .select("*", { count: "exact", head: true })
-      .eq("employee_id", employee_id)
+      .select("id", { count: "exact", head: true })
+      .eq("employee_id", employeeId)
       .eq("status", "pending");
 
-    if (count >= 300) {
-      return res.json({
-        ok: false,
-        error: "LEAD_LIMIT_REACHED",
-        message: "You already have 300 active leads"
-      });
+    if (countError) return res.status(500).json({ ok: false, error: countError.message });
+    const remaining = Math.max(0, 300 - (count || 0));
+    if (remaining === 0) {
+      return res.status(409).json({ ok: false, error: "LEAD_LIMIT_REACHED", message: "Employee already has 300 active leads" });
     }
 
     let assigned = 0;
-
-    for (let id of lead_ids) {
-      if (count + assigned >= 300) break;
-
-      const { error } = await supabase
+    const failed = [];
+    for (const leadId of leadIds.slice(0, remaining)) {
+      // Claim the lead first. The null check prevents two employees claiming the same row.
+      const { data: claimed, error: claimError } = await supabase
         .from("scraped_leads")
-        .update({ assigned_to: employee_id, status: "pending" })
-        .eq("id", id)
-        .is("assigned_to", null);
+        .update({ assigned_to: employeeId, status: "pending" })
+        .eq("id", leadId)
+        .is("assigned_to", null)
+        .select("id")
+        .maybeSingle();
 
-      if (error) continue;
+      if (claimError || !claimed) {
+        failed.push({ lead_id: leadId, reason: claimError?.message || "Already assigned or lead not found" });
+        continue;
+      }
 
-      const { error: insErr } = await supabase
-  .from("scraped_leads_assignments")
-  .insert({
-    scraped_lead_id: id,
-    employee_id,
-    status: "pending"
-  });
+      const { error: insertError } = await supabase
+        .from("scraped_leads_assignments")
+        .insert({ scraped_lead_id: leadId, employee_id: employeeId, status: "pending" });
 
-if (insErr) {
-  // ❗ already assigned somewhere else
-  continue;
-}
-
-
+      if (insertError) {
+        // Roll back the claim so it does not become an orphaned assigned lead.
+        await supabase.from("scraped_leads")
+          .update({ assigned_to: null, status: "raw" })
+          .eq("id", leadId)
+          .eq("assigned_to", employeeId);
+        failed.push({ lead_id: leadId, reason: insertError.message });
+        continue;
+      }
       assigned++;
     }
 
-    return res.json({ ok: true, assigned });
-
+    return res.json({ ok: true, assigned, failed, remaining_capacity: remaining - assigned, employee: { employee_id: employee.employee_id, name: employee.name || null } });
   } catch (err) {
-    return res.json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 
